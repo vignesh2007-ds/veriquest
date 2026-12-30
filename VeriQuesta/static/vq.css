@@ -1,0 +1,13 @@
+@keyframes up{from{opacity:0;transform:translateY(8px)}}@keyframes spin{to{rotate:360deg}}@keyframes rip{to{scale:2.5;opacity:0}}@keyframes shim{50%{opacity:.35}}
+.enter>*,#out>*,.toast{animation:up .3s both}.enter>:nth-child(2),#out>:nth-child(2){animation-delay:50ms}.enter>:nth-child(3),#out>:nth-child(3){animation-delay:100ms}.enter>:nth-child(n+4),#out>:nth-child(n+4){animation-delay:140ms}
+button{position:relative;overflow:hidden;transition:border-color .2s,background-color .2s,translate .2s,scale .1s}button:active{scale:.97}nav button:hover{translate:3px 0}
+.row,.task,.b{transition:translate .2s,border-color .2s}.row:hover,.b:hover{translate:0 -2px;border-color:var(--acc)!important}
+.rip{position:absolute;border-radius:50%;background:currentColor;opacity:.2;scale:0;pointer-events:none;animation:rip .5s forwards}
+.busy:after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.skel{height:14px;margin:10px 0;border-radius:8px;background:var(--line);animation:shim 1s infinite}#live.think{animation:shim 1s infinite}
+.drop{outline:2px dashed var(--acc);outline-offset:4px}
+#toasts{position:fixed;right:14px;top:14px;z-index:20;display:grid;gap:8px;max-width:min(340px,90vw)}.toast{background:var(--side);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:10px 14px;transition:opacity .3s,translate .3s}.toast.error{border-left-color:#cf3f4f}.toast.warning{border-left-color:#d98a1f}.toast.out{opacity:0;translate:30px}
+.badge{display:inline-block;border:1px solid;border-radius:99px;padding:0 10px;font-size:12px;animation:up .3s}.Supported,.Added{color:#2e9e62}.Partially,.Modified{color:#d98a1f}.Conflicting,.Removed{color:#cf3f4f}.Insufficient{color:var(--mute)}
+.tag{display:block;margin:-18px 10px 18px;font-size:12px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+.md h2{font-size:18px;margin:18px 0 6px}.md h3{font-size:15px}.md table{display:block;overflow-x:auto;border-collapse:collapse}.md td{border:1px solid var(--line);padding:4px 10px}.md .code{overflow-x:auto;white-space:pre;border:1px solid var(--line);border-radius:12px;padding:12px;font-family:ui-monospace,Consolas,monospace}

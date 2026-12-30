@@ -1,0 +1,230 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VeriQuesta</title>
+<style>
+:root{--bg:#f6f6f3;--side:#ecece7;--fg:#202124;--mute:#6b6d73;--line:#d9d9d2;--acc:#3f48b5;color-scheme:light}
+[data-dark]{--bg:#17181c;--side:#1f2025;--fg:#e9e9e6;--mute:#989aa2;--line:#34353c;--acc:#8d95f2;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:200px 1fr;min-height:100vh;background:var(--bg);color:var(--fg);font:15px/1.6 Inter,system-ui,sans-serif}
+nav{background:var(--side);padding:24px 14px;border-right:1px solid var(--line)}nav b{display:block;font:600 20px Georgia,serif;margin:0 10px 24px}
+button,input,textarea,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:7px;padding:7px 12px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}.go{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+nav button{display:block;width:100%;border:0;text-align:left}nav .on{background:var(--bg);color:var(--acc)}
+main{padding:48px 6vw;max-width:900px;width:100%}h1{font:400 32px/1.25 Georgia,serif;margin:0 0 20px}textarea{width:100%;min-height:96px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}.grow{flex:1;min-width:180px}
+.mute{color:var(--mute);font-size:13px}pre{white-space:pre-wrap;font:inherit;margin:6px 0}.task{border-left:2px solid var(--line);padding:4px 0 12px 16px}.done{border-color:var(--acc)}
+@media(max-width:650px){body{display:block}nav{display:flex;flex-wrap:wrap;padding:8px}nav b{margin:6px}nav button{width:auto}main{padding:24px 16px}}
+</style>
+<nav id="nav"></nav><main id="main"></main>
+<script>
+let S,view="Home",open,busy=false,hits=[],draft="";
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+async function api(u,method="GET",body){const f=body instanceof FormData,r=await fetch("/api/"+u,{method,body:f?body:body&&JSON.stringify(body),headers:body&&!f?{"Content-Type":"application/json"}:{}});const j=await r.json();if(!r.ok){alert(typeof j.detail=="string"?j.detail:"Invalid input");throw 1}return j}
+async function load(){S=await api("state");draw()}
+function go(v,id){view=v;open=id;draw()}
+const list=()=>S.missions.map(m=>`<div class="row"><button class="grow" onclick="go('Mission','${m.id}')">${esc(m.goal)}</button><span class="mute">${m.status}</span><button onclick="del('${m.id}')">Delete</button></div>`).join("")||"<p class=mute>No missions yet. Describe a goal on Home.</p>";
+function draw(){
+$("#nav").innerHTML="<b>VeriQuesta</b>"+["Home","Chat","Missions","Knowledge","Memory","Agents"].map(v=>`<button class="${v==view?"on":""}" onclick="go('${v}')">${v}</button>`).join("")+`<button onclick="location.href='/quest'">DocQuest</button><button onclick="document.documentElement.toggleAttribute('data-dark')">Switch theme</button>`;
+let h="";
+if(view=="Home")h=`<h1>What are we working on?</h1><textarea id="goal" placeholder="Tell VeriQuesta what you want to accomplish..." oninput="draft=this.value" onkeydown="if(event.key=='Enter'&&!event.shiftKey){event.preventDefault();compile()}">${esc(draft)}</textarea><p><button class="go" onclick="compile()">Create plan</button></p><p class="mute">${S.ai?"AI provider configured.":"Demo mode: no API key. Plans come from a template and agents do not run."}</p><p><button onclick="demo('POST')">Load demo data</button> <button onclick="demo('DELETE')">Delete demo data</button></p>${list()}`;
+if(view=="Missions")h="<h1>Missions</h1>"+list();
+if(view=="Chat")h=`<h1>Chat</h1>${S.chats.map(c=>`<div class="task"><b>${esc(c.q)}</b><pre>${esc(c.a)}</pre>${cards(c.sources)}<button onclick="del('${c.id}')">Delete</button></div>`).join("")}<p><textarea id="c" aria-label="Message" placeholder="Ask about your documents or anything else"></textarea></p><button class="go" onclick="send(this)">Send</button>`;
+if(view=="Memory")h=`<h1>Memory</h1><div class="row"><input class="grow" id="mem" placeholder="Something VeriQuesta should remember"><button onclick="post('memory',{text:$('#mem').value})">Save memory</button></div>`+S.memory.map(m=>`<div class="row"><span class="grow">${esc(m.text)}</span><span class="mute">${m.created}</span><button onclick="del('${m.id}')">Delete</button></div>`).join("");
+if(view=="Agents")h=`<div class="row"><input id="an" placeholder="Agent name"><input class="grow" id="at" placeholder="What should it do?"><button onclick="post('agents',{name:$('#an').value,text:$('#at').value})">Create agent</button></div>`+S.custom.map(a=>`<div class="row"><span class="grow">${esc(a.name)} (yours)</span><button onclick="del('${a.id}')">Delete</button></div>`).join("")+"<h1>Agents</h1>"+Object.entries(S.agents).map(([n,d])=>`<div class="row"><b class="grow">${esc(n)}</b><span>${esc(d)}</span></div>`).join("");
+if(view=="Knowledge")h=`<h1>Knowledge library</h1><p><input type="file" accept=".txt,.md,.csv,.pdf,.docx" onchange="upload(this.files[0])"></p>${S.docs.map(d=>`<div class="row"><span class="grow">${esc(d.name)}</span><span class="mute">${d.chunks} passages</span><button onclick="del('${d.id}')">Delete</button></div>`).join("")}<p><input id="s" placeholder="Search your documents" onchange="find(this.value)"></p>${cards(hits)}`;
+const m=S.missions.find(m=>m.id==open);
+if(view=="Mission"&&m){const ed=m.status=="needs approval";
+h=`<h1>${esc(m.goal)}</h1><p class="mute">Status: ${m.status}. Plan source: ${m.source}.</p>`+m.tasks.map((t,i)=>ed?`<div class="row"><input class="grow" aria-label="Task" value="${esc(t.title)}" onchange="change(${i},'title',this.value)"><select onchange="change(${i},'agent',this.value)">${Object.keys(S.agents).map(a=>`<option ${a==t.agent?"selected":""}>${a}</option>`).join("")}</select><button onclick="move(${i})">Move up</button><button onclick="drop(${i})">Remove</button></div>`:`<div class="task ${t.status=="done"?"done":""}"><b>${esc(t.title)}</b><div class="mute">${t.agent} agent, ${t.status}</div><pre>${esc(t.output)}</pre>${cards(t.sources)}</div>`).join("")+`<p>${ed?`<button onclick="add()">Add task</button> <button class="go" onclick="approve()">Approve plan</button>`:m.status!="completed"?`<button class="go" onclick="run()">${busy?"Pause after this task":"Run mission"}</button>`:""}</p>`}
+$("#main").innerHTML=h}
+const cards=a=>a.map((s,i)=>`<details><summary class="mute">[S${i+1}] ${esc(s.doc)}, page ${s.part}, rank ${s.score}</summary><pre>${esc(s.text)}</pre></details>`).join("");
+const cur=()=>S.missions.find(m=>m.id==open);
+async function compile(){if(!draft.trim())return;const m=await api("missions","POST",{goal:draft});draft="";view="Mission";open=m.id;load()}
+async function put(t){await api("missions/"+open,"PUT",{tasks:t});load()}
+function change(i,k,v){const t=cur().tasks;t[i][k]=v;put(t)}
+function add(){put([...cur().tasks,{title:"New task",agent:"Research"}])}
+function drop(i){put(cur().tasks.filter((_,n)=>n!=i))}
+function move(i){const t=cur().tasks;if(i){[t[i-1],t[i]]=[t[i],t[i-1]];put(t)}}
+async function approve(){await api(`missions/${open}/approve`,"POST");load()}
+async function run(){if(busy){busy=false;return draw()}busy=true;const id=open;draw();try{let m;do{m=await api(`missions/${id}/step`,"POST");await load()}while(busy&&m.status=="running")}finally{busy=false;draw()}}
+async function del(id){await api("items/"+id,"DELETE");hits=[];load()}
+async function upload(f){const d=new FormData();d.append("file",f);await api("docs","POST",d);load()}
+async function find(q){hits=await api("search?query="+encodeURIComponent(q));draw();if(!hits.length)alert("No matching passages")}
+async function post(u,b){await api(u,"POST",b);load()}
+let stopper;
+async function send(btn){if(stopper)return stopper.abort();const text=$("#c").value;if(!text.trim())return;
+stopper=new AbortController();btn.textContent="Stop";
+$("#main .empty")?.remove();$("#c").parentNode.insertAdjacentHTML("beforebegin",`<div class="task"><b>${esc(text)}</b><pre id="live" aria-live="polite">Thinking...</pre></div>`);
+const out=$("#live");$("#c").value="";
+try{const r=await fetch("/api/chat/stream",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text}),signal:stopper.signal});
+if(!r.ok)throw Error();const rd=r.body.getReader(),dec=new TextDecoder();let all="";
+for(;;){const{done,value}=await rd.read();if(done)break;all+=dec.decode(value,{stream:true});out.textContent=all}}
+catch(e){if(e.name!="AbortError")alert("Could not get a reply")}
+stopper=null;setTimeout(load,300)}
+async function demo(m){await api("demo",m);load()}
+load();
+</script>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f5fa;--side:#fff;--fg:#171a33;--mute:#636880;--line:#dde0ec;--acc:#4a3fd1}
+[data-dark]{--bg:#111327;--side:#191c36;--fg:#eef0ff;--mute:#a2a6c4;--line:#2c3054;--acc:#a79cff}
+body{font-family:'Instrument Sans',system-ui,sans-serif;grid-template-columns:210px 1fr}
+nav b,h1{font-family:'Bricolage Grotesque',sans-serif;font-weight:700;letter-spacing:-.02em}
+h1{font-size:clamp(28px,4vw,44px)}main{margin:0 auto}
+nav button{border-radius:99px;margin:2px 0;padding:8px 16px}nav .on{background:var(--fg);color:var(--bg)}
+button{border-radius:99px}.go{padding:10px 24px;font-weight:600}
+textarea{background:var(--side);border-radius:22px;padding:20px;min-height:120px;font-size:17px}
+input,select{background:var(--side)}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{background:var(--side);border:1px solid var(--line);border-radius:16px;padding:12px 16px;margin:8px 0}
+.task{position:relative;border:0;margin:0 0 14px 68px;background:var(--side);border-radius:4px 20px 20px 20px;padding:14px 18px}
+.task.done{box-shadow:inset 3px 0 var(--acc)}.task>.face{position:absolute;left:-68px;top:0}
+.face{position:relative;display:inline-block;flex:none}.face canvas{width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,var(--acc))}
+.face.waiting{animation:hop 1.8s infinite}.face.waiting:after{content:"";position:absolute;top:6%;right:6%;width:11px;height:11px;border-radius:50%;background:#f08a24;border:2px solid var(--side)}
+@keyframes hop{25%{transform:translateY(-6px)}60%{transform:none}}
+.hero{text-align:center}.crew{display:flex;flex-wrap:wrap;justify-content:center;gap:18px;margin:8px 0 28px}
+.crew button{border:0;padding:4px;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:6px}
+@media(prefers-reduced-motion:reduce){.face{animation:none!important}}
+@media(max-width:650px){.task{margin-left:52px}.task>.face{left:-52px}}
+</style>
+<script>
+(()=>{
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const gc=document.createElement("canvas"),gl=gc.getContext("webgl",{preserveDrawingBuffer:true});
+const FS=`precision highp float;uniform vec2 r;uniform float t,s;uniform vec3 c;
+float h(float n){return fract(sin(n*127.1+s*31.7)*43758.5453);}
+void main(){vec2 p=(gl_FragCoord.xy*2.-r)/r.y/.96;float d=length(p);if(d>1.02){gl_FragColor=vec4(0);return;}
+vec3 n=vec3(p,sqrt(max(1.-d*d,0.)));vec3 v=vec3(0,0,-1),dir=refract(v,n,.62),o=n;
+vec3 T=vec3(1),glow=vec3(0);
+for(int k=0;k<12;k++){float i=float(k),rad=.1+.2*h(i*1.7),reach=(.92-rad)*sqrt(h(i*2.3));
+float a=h(i*4.7)*6.283+t*(.3+.4*(1.-reach)),e=(h(i*3.1)*2.-1.)*1.2;
+vec3 b=reach*vec3(cos(e)*cos(a),sin(e),cos(e)*sin(a)),q=b-o;float along=dot(q,dir),dd=length(q-dir*along);
+if(along<0.||dd>rad)continue;
+vec3 col=clamp(c+.35*vec3(h(i*5.3)-.5,h(i*6.1)-.5,h(i*7.9)-.5),.05,1.);
+float len=2.*sqrt(rad*rad-dd*dd);vec3 ab=pow(col,vec3(len*3.));
+T*=ab;glow+=col*(1.-ab)*.35+.2*smoothstep(rad*.8,rad,dd);}
+vec3 bg=mix(c,vec3(1),.72+.2*dir.y);vec3 o3=bg*T+glow*T;
+float f=pow(1.-n.z,3.);o3=mix(o3,vec3(1),f*.75);
+o3+=pow(max(dot(reflect(v,n),normalize(vec3(-.5,.65,.6))),0.),90.)*.8;
+float al=smoothstep(1.02,.98,d);gl_FragColor=vec4(min(o3,1.)*al,al);}`;
+let U={};
+if(gl){const p=gl.createProgram();
+for(const[type,src]of[[gl.VERTEX_SHADER,"attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}"],[gl.FRAGMENT_SHADER,FS]]){const x=gl.createShader(type);gl.shaderSource(x,src);gl.compileShader(x);gl.attachShader(p,x)}
+gl.linkProgram(p);gl.useProgram(p);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);for(const k of"rtsc")U[k]=gl.getUniformLocation(p,k)}
+const FL=[[.36,.42,.95],[.25,.72,.42],[.97,.52,.22],[.94,.34,.6],[.62,.36,.9],[.93,.75,.1],[.1,.72,.68]];
+const hash=x=>[...x].reduce((a,ch)=>(a*31+ch.charCodeAt(0))>>>0,7);
+const face=(name,size,state="idle")=>`<span class="face ${state}" role="img" aria-label="${esc(name)}, ${state}" style="width:${size}px;height:${size}px"><canvas width="${size*2}" height="${size*2}" data-n="${esc(name)}"></canvas></span>`;
+let last=0,time=0;
+function frame(now){const dt=Math.min(.1,(now-last)/1000);last=now;
+if(gl)for(const cv of document.querySelectorAll("canvas[data-n]")){const fast=cv.parentNode.classList.contains("working");if(still&&cv.done)continue;
+cv.t=(cv.t??hash(cv.dataset.n)%60)+(still?0:dt*(fast?3.2:1));const w=cv.width,h=hash(cv.dataset.n);
+if(gc.width<w||gc.height<w)gc.width=gc.height=Math.max(w,gc.width,gc.height);gl.viewport(0,0,w,w);gl.uniform2f(U.r,w,w);gl.uniform1f(U.t,cv.t);gl.uniform1f(U.s,h%97);gl.uniform3fv(U.c,FL[h%FL.length]);gl.drawArrays(gl.TRIANGLES,0,3);
+const x=cv.getContext("2d");x.clearRect(0,0,w,w);x.drawImage(gc,0,gc.height-w,w,w,0,0,w,w);cv.done=true;cv.style.background="none"}
+requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+const base=draw;
+draw=function(){base();const main=$("#main");
+if(view=="Home"){const h=main.querySelector("h1");h.className="hero";h.insertAdjacentHTML("beforebegin",`<div class="hero">${face("VeriQuesta",132,busy?"working":"idle")}</div>`);
+h.insertAdjacentHTML("afterend",`<div class="crew">${Object.keys(S.agents).map(n=>`<button onclick="go('Agents')">${face(n,52)}${esc(n)}</button>`).join("")}</div>`)}
+if(view=="Agents")main.querySelectorAll(".row>b").forEach(b=>b.insertAdjacentHTML("beforebegin",face(b.textContent,52)));
+if(view=="Chat")main.querySelectorAll(".task").forEach(e=>e.insertAdjacentHTML("afterbegin",face("VeriQuesta",48)));
+const m=view=="Mission"&&cur();
+if(m){const next=m.tasks.findIndex(t=>t.status!="done");
+main.querySelector("h1").insertAdjacentHTML("afterend",`<div class="crew">${m.tasks.map((t,i)=>face(t.agent,64,i!=next?"idle":busy?"working":["needs approval","blocked","failed"].includes(m.status)?"waiting":"idle")).join("")}</div>`);
+main.querySelectorAll(".task").forEach((e,i)=>e.insertAdjacentHTML("afterbegin",face(m.tasks[i].agent,52,busy&&i==next?"working":"idle")))}}
+})();
+</script>
+<style>
+.flow{display:flex;flex-wrap:wrap;align-items:center;row-gap:14px;margin:8px 0 24px}
+.flow button{display:flex;flex-direction:column;align-items:center;gap:4px;width:150px;padding:12px 8px;border-radius:18px;background:var(--side);font-size:13px}
+.flow .done{border-color:#2e9e62}.flow .running{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc)}
+.flow .waiting,.flow .blocked{border-color:#d98a1f;border-style:dashed}.flow .failed{border-color:#cf3f4f}
+.flow i{width:28px;height:2px;background:var(--line)}.flow i.done{background:#2e9e62}
+@media(max-width:650px){.flow{flex-direction:column}.flow i{width:2px;height:20px}}
+</style>
+<script>
+(()=>{const base=draw;draw=function(){base();const m=view=="Mission"&&cur();if(!m)return;
+const main=$("#main"),next=m.tasks.findIndex(t=>t.status!="done");
+const state=(t,i)=>t.status=="done"?"done":i==next&&busy?"running":["failed","blocked"].includes(t.status)?t.status:"waiting";
+const nodes=m.tasks.map((t,i)=>{const s=state(t,i),face=main.querySelectorAll(".crew .face")[i];
+return (i?`<i class="${m.tasks[i-1].status=="done"?"done":""}"></i>`:"")+`<button class="${s}" data-i="${i}">${face?face.outerHTML:""}<b>${esc(t.agent)}</b><span>${esc(t.title)}</span><span class="mute">${s}</span></button>`}).join("");
+const crew=main.querySelector(".crew");if(!crew)return;crew.className="flow";crew.innerHTML=nodes;
+crew.querySelectorAll("button").forEach(b=>b.onclick=()=>main.querySelectorAll(".task,.row")[b.dataset.i]?.scrollIntoView({behavior:"smooth",block:"center"}))}})();
+</script>
+<script>
+(()=>{const base=draw;let pick="",input="",result="";
+draw=function(){base();if(view!="Agents")return;const main=$("#main");
+main.insertAdjacentHTML("beforeend",S.custom.map(a=>`<div class="row"><b>Edit ${esc(a.name)}</b><textarea id="e${a.id}" aria-label="Instructions">${esc(a.text)}</textarea><button data-save="${a.id}">Save changes</button></div>`).join("")+
+`<h1>Test an agent</h1><p><select id="tn" aria-label="Agent">${Object.keys(S.agents).map(n=>`<option ${n==pick?"selected":""}>${esc(n)}</option>`).join("")}</select></p><textarea id="ti" aria-label="Test input" placeholder="Give the agent something to do">${esc(input)}</textarea><p><button class="go" id="run">Run test</button></p>${result}`);
+main.querySelectorAll("[data-save]").forEach(b=>b.onclick=async()=>{await api("agents/"+b.dataset.save,"PUT",{text:$("#e"+b.dataset.save).value});await load();alert("Saved")});
+$("#ti").oninput=e=>input=e.target.value;$("#tn").onchange=e=>pick=e.target.value;
+$("#run").onclick=async e=>{const b=e.target;pick=$("#tn").value;b.disabled=true;b.textContent="Running...";
+try{const r=await api("agents/test","POST",{name:pick,text:input});result=`<div class="row"><pre>${esc(r.answer)}</pre>${cards(r.sources)}</div>`}catch(x){result=""}draw()}}})();
+</script>
+<script>
+(()=>{const base=draw,use=id=>{document.cookie=`space=${id};path=/;SameSite=Strict;max-age=31536000`;hits=[];view="Home";open=undefined;load()};
+draw=function(){base();const nav=$("#nav");
+nav.querySelector("b").insertAdjacentHTML("afterend",`<select id="sp" aria-label="Space" style="width:100%"><option value="">General</option>${S.spaces.map(x=>`<option value="${x.id}" ${x.id==S.space?"selected":""}>${esc(x.name)}</option>`).join("")}</select><button id="ns">New space</button>`);
+$("#sp").onchange=e=>use(e.target.value);
+$("#ns").onclick=async()=>{const n=prompt("Name of the new space");if(n&&n.trim())use((await api("spaces","POST",{text:n})).id)}}})();
+</script>
+
+<script>
+(()=>{const base=draw;draw=function(){base();
+$("#nav").insertAdjacentHTML("beforeend",`<button class="${view=="Settings"?"on":""}" onclick="go('Settings')">Settings</button>`);
+if(view!="Settings")return;const p=S.settings;
+$("#main").innerHTML=`<h1>Settings</h1>`+[["name","Assistant name"],["language","Preferred language"],["style","Response style, such as short and simple"],["instructions","Personal instructions"]].map(([k,l])=>`<p><label>${l}<br><input id="p_${k}" style="width:100%" maxlength="500" value="${esc(p[k]||"")}"></label></p>`).join("")+`<p><button class="go" id="ps">Save settings</button> <a href="/api/export">Export this space's data</a></p><p class="mute" id="pm" role="status"></p>`;
+$("#ps").onclick=async()=>{const body={};for(const k of ["name","language","style","instructions"])body[k]=$("#p_"+k).value;S.settings=await api("settings","PUT",body);$("#pm").textContent="Saved. Chat replies will use these."}}})();
+</script>
+<script>
+(()=>{const base=draw;draw=function(){base();if(view!="Chat")return;const box=$("#c"),send=box.parentNode.nextElementSibling;
+box.placeholder="Say anything. Enter sends, Shift+Enter adds a line.";
+box.onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!stopper)send.click()}};
+if(S.chats.length){send.insertAdjacentHTML("afterend",` <button id="nc">New chat</button>`);$("#nc").onclick=async()=>{if(confirm("Delete this space's chat history and start again?")){await api("chats","DELETE");load()}}}
+box.focus();box.scrollIntoView({block:"end"})}})();
+</script>
+<script>
+(()=>{const base=draw;draw=function(){base();
+$("#nav").insertAdjacentHTML("beforeend",`<button class="${view=="Saved"?"on":""}" onclick="go('Saved')">Saved answers</button>`);
+const main=$("#main");
+if(view=="Chat")main.querySelectorAll(".task").forEach((el,i)=>{const c=S.chats[i];if(!c)return;const done=S.saved.some(x=>x.id=="s-"+c.id),b=document.createElement("button");
+b.textContent=done?"Saved":"Save answer";b.disabled=done;b.onclick=async()=>{await api("saved/"+c.id,"POST");load()};el.append(b)});
+if(view=="Saved")main.innerHTML="<h1>Saved answers</h1>"+(S.saved.map(x=>`<div class="task"><b>${esc(x.q)}</b><pre>${esc(x.a)}</pre>${cards(x.sources)}<button onclick="del('${x.id}')">Remove</button></div>`).join("")||"<p>Nothing saved yet. Use Save answer under a chat reply.</p>")}})();
+</script>
+<script>
+(()=>{const base=draw;draw=function(){base();const add=$("#ns");if(!add||!S.space)return;
+add.insertAdjacentHTML("afterend",`<button id="rs">Rename space</button><button id="ds">Delete space</button>`);
+$("#rs").onclick=async()=>{const n=prompt("New name",S.spaces.find(x=>x.id==S.space)?.name);if(n&&n.trim()){await api("spaces","PUT",{text:n});load()}};
+$("#ds").onclick=async()=>{if(!confirm("Delete this space and all its documents, chats, missions, memory and saved answers? This cannot be undone."))return;
+await api("spaces","DELETE");document.cookie="space=;path=/;max-age=0";view="Home";open=undefined;hits=[];load()}}})();
+</script>
+<style>
+:root{--h:147;--bg:oklch(19% .012 var(--h));--side:oklch(23% .016 var(--h));--fg:oklch(96% .008 var(--h));--mute:oklch(73% .02 var(--h));--line:oklch(33% .022 var(--h));--acc:oklch(82% .08 var(--h));--on:oklch(24% .03 var(--h));--sky:var(--bg);--card:var(--side);--ink:var(--fg);--blue:var(--acc);--edge:var(--line);color-scheme:dark}
+:root[data-dark]{--bg:oklch(98.5% .006 var(--h));--side:#fff;--fg:oklch(24% .02 var(--h));--mute:oklch(48% .02 var(--h));--line:oklch(90% .014 var(--h));--acc:oklch(45% .09 var(--h));--on:#fff;color-scheme:light}
+body{font:400 15px/1.7 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg)}h1,h2,nav b{font-family:Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em}h1{font-size:30px}
+nav{background:var(--side)}button,select,input,textarea{border:1px solid var(--line);border-radius:12px;background:var(--side);font-weight:500}button:hover{border-color:var(--acc)}
+nav button{border-color:transparent}nav .on{background:oklch(from var(--acc) l c h/.16);color:var(--acc)}.go,button.on{background:var(--acc)!important;color:var(--on)!important;border-color:var(--acc)}
+textarea{border-radius:20px}.row,.task,.b,.flow button,.world{border:1px solid var(--line)!important;border-radius:16px!important;background:var(--side);box-shadow:none!important}
+.world{height:auto;min-height:90px;color:var(--fg)}.world:before{display:none}
+.hero+textarea,#q:focus{box-shadow:0 0 0 1px var(--acc),0 0 32px oklch(from var(--acc) l c h/.18)}
+#accents{position:fixed;right:14px;bottom:14px;display:flex;gap:6px;padding:8px;border-radius:99px;background:var(--side);border:1px solid var(--line);z-index:9}
+#accents button{width:18px;height:18px;padding:0;border-radius:50%;border:2px solid var(--line)}main{padding-bottom:90px!important}
+</style>
+<div id="accents" role="group" aria-label="Accent colour"></div>
+<script>
+(()=>{const set=h=>{document.documentElement.style.setProperty("--h",h);try{localStorage.setItem("accent",h)}catch(e){}};
+for(const[n,h]of[["Sage",147],["Violet",305],["Blue",250],["Rose",15],["Amber",80]]){const b=document.createElement("button");b.title=b.ariaLabel=n;b.style.background=`oklch(75% .12 ${h})`;b.onclick=()=>set(h);document.getElementById("accents").append(b)}
+try{const h=localStorage.getItem("accent");if(h)set(h)}catch(e){}})();
+</script>
+<script>
+(()=>{const base=draw;draw=function(){base();
+$("#nav").insertAdjacentHTML("beforeend",`<button class="${view=="Automations"?"on":""}" onclick="go('Automations')">Automations</button>`);
+if(view!="Automations")return;const main=$("#main");
+main.innerHTML=`<h1>Automations</h1><p class="mute">Steps run in order on one document. The result is saved only after you approve it.</p><input id="an" placeholder="Name, such as Study notes" style="width:100%"><p><textarea id="as" aria-label="Steps, one per line">Summarise the document\nWrite 5 quiz questions from the summary</textarea></p><button class="go" id="add">Save automation</button>
+<p><label>Document <select id="ad">${S.docs.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join("")}</select></label></p>`+
+S.autos.map(a=>`<div class="row"><span class="grow"><b>${esc(a.name)}</b><br>${a.steps.map(esc).join(" → ")}</span><button data-run="${a.id}">Run</button><button onclick="del('${a.id}')">Delete</button></div>`).join("")+
+S.runs.map(r=>`<div class="task"><b>${esc(r.name)} on ${esc(r.doc)}</b><div class="mute">${r.status}, ${r.created}</div>${r.outputs.map(o=>`<details><summary>${esc(o.step)}</summary><pre>${esc(o.out)}</pre></details>`).join("")}${r.status=="waiting for approval"?`<button class="go" data-ok="${r.id}">Approve and save</button> `:""}<button onclick="del('${r.id}')">Discard</button></div>`).join("");
+$("#add").onclick=async()=>{await api("automations","POST",{name:$("#an").value,steps:$("#as").value.split("\n")});load()};
+main.querySelectorAll("[data-run]").forEach(b=>b.onclick=async()=>{const d=$("#ad").value;if(!d)return alert("Upload a document first");b.disabled=true;b.textContent="Running...";try{await api(`automations/${b.dataset.run}/run`,"POST",{text:d});load()}catch(e){b.disabled=false;b.textContent="Run"}});
+main.querySelectorAll("[data-ok]").forEach(b=>b.onclick=async()=>{await api(`runs/${b.dataset.ok}/approve`,"POST");load()})}})();
+</script>
+<link rel="stylesheet" href="/static/vq.css">
+<script src="/static/vq.js"></script>
+<script src="/static/home.js"></script>
+<script src="/static/canvas.js"></script>

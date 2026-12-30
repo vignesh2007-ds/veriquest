@@ -1,0 +1,122 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VeriQuesta Research Studio</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--sky:#dcefff;--card:#fff;--ink:#14284b;--blue:#1d6fe0;--edge:#a9c9ee;color-scheme:light}
+[data-dark]{--sky:#0e1830;--card:#182645;--ink:#eaf3ff;--blue:#5aa6ff;--edge:#2f4a78;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(var(--sky),var(--card)) fixed;color:var(--ink);font:16px/1.6 Nunito,sans-serif}
+main{max-width:1100px;margin:auto;padding:24px 16px}h1,h2{font-family:Fredoka,sans-serif;margin:8px 0}h1{font-size:40px}a{color:var(--blue)}
+.b,button,select,input{font:inherit;color:inherit;background:var(--card);border:2px solid var(--edge);border-radius:14px;padding:9px 14px}
+button{cursor:pointer;border-bottom-width:6px;font-weight:700;transition:transform .1s}button:active{transform:translateY(3px);border-bottom-width:3px}
+.on{background:var(--blue);color:var(--card);border-color:var(--blue)}:focus-visible{outline:3px solid var(--blue)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}.grow{flex:1;min-width:200px}
+.worlds{display:flex;flex-wrap:wrap;gap:40px;padding:34px 14px}
+.world{width:150px;height:110px;position:relative;box-shadow:8px 8px 0 var(--edge)}
+.world:before{content:"";position:absolute;left:12px;right:-6px;top:-18px;height:16px;background:var(--h);transform:skewX(-45deg);border-radius:3px}
+.cols{display:grid;grid-template-columns:2fr 1fr;gap:16px}.b{margin-bottom:12px;box-shadow:0 6px 0 var(--edge)}
+pre{white-space:pre-wrap;font:inherit;margin:4px 0}mark{background:#ffe27a;color:#14284b}
+@media(max-width:750px){.cols{grid-template-columns:1fr}}
+</style>
+<main>
+<div class="bar"><h1 class="grow">Research Studio</h1><a href="/">Back to VeriQuesta</a><button onclick="document.documentElement.toggleAttribute('data-dark')">Switch theme</button></div>
+<p>What knowledge are we exploring today?</p>
+<div class="worlds" id="worlds"></div>
+<div class="bar"><input id="wn" aria-label="World for uploads" value="Personal"><input type="file" multiple accept=".pdf,.docx,.txt,.md,.csv" onchange="up(this.files)"><span id="st" role="status"></span></div>
+<div id="docs"></div>
+<div class="bar"><input id="q" class="grow" placeholder="Ask your documents" onkeydown="if(event.key=='Enter')ask()">
+<select id="mode" aria-label="Search strategy"><option value="smart">Smart</option><option value="exact">Exact phrase</option><option value="keyword">Keyword</option></select>
+<select id="style" aria-label="Answer type"><option value="answer">Answer</option><option value="compare">Compare</option><option value="recommend">Recommend</option></select>
+<button class="on" onclick="ask()">Search</button></div>
+<div class="bar" id="hist"></div>
+<div class="cols"><section id="out"></section><aside id="side"></aside></div>
+</main>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+let D=[],world="",hits=[],term="";
+async function api(u,o){const r=await fetch("/api/"+u,o),j=await r.json();if(!r.ok)throw Error(typeof j.detail=="string"?j.detail:"Request failed");return j}
+async function load(){D=await api("quest/docs");const w=[...new Set(D.map(d=>d.world))];
+$("#worlds").innerHTML=w.map((n,i)=>`<button class="world ${world==n?"on":""}" style="--h:hsl(${200+i*55} 75% 62%)" data-w="${esc(n)}" onclick="pick(this.dataset.w)">${esc(n)}<br>${D.filter(d=>d.world==n).length} documents</button>`).join("")||"Upload a document to build your first world.";
+$("#docs").innerHTML=D.filter(d=>!world||d.world==world).map(d=>`<div class="bar"><button class="grow" onclick="view('${d.id}',1)">${esc(d.name)}, ${d.pages} page(s)</button><button onclick="del('${d.id}')">Delete</button></div>`).join("");
+$("#hist").innerHTML=(await api("quest/history")).map(h=>`<button data-q="${esc(h.q)}" onclick="$('#q').value=this.dataset.q;ask()">${esc(h.q)}</button>`).join("")}
+function pick(w){world=world==w?"":w;load()}
+async function up(files){const bad=[];for(const f of files){$("#st").textContent="Processing "+f.name;const d=new FormData();d.append("file",f);d.append("world",$("#wn").value||"Personal");try{await api("quest/upload",{method:"POST",body:d})}catch(e){bad.push(f.name+": "+e.message)}}$("#st").textContent=bad.join("; ")||"Ready";load()}
+async function del(id){await api("quest/docs/"+id,{method:"DELETE"});load()}
+async function ask(){term=$("#q").value.trim();if(!term)return;$("#out").textContent="Searching...";
+try{const r=await api("quest/ask?"+new URLSearchParams({query:term,mode:$("#mode").value,style:$("#style").value,world}));hits=r.hits;
+$("#out").innerHTML=`<div class="b"><h2>${r.status}</h2><pre>${esc(r.answer)}</pre></div>`+hits.map((h,i)=>`<div class="b"><button onclick="view('${h.id}',${h.page})">[S${i+1}] ${esc(h.doc)}, page ${h.page}</button>${D.find(d=>d.id==h.id)?.pdf?` <a target="_blank" href="/api/quest/file/${h.id}#page=${h.page}">Open PDF page</a>`:""}<pre>${mark(h.text)}</pre></div>`).join("");
+$("#side").innerHTML=`<details class="b"><summary>Search Diagnostics</summary><pre>${esc([`Query: ${term}`,`Intent: ${r.intent}`,`Searched as: ${r.queries.join(" | ")}`,`Strategy: ${r.strategy}`,`Results by method: ${Object.entries(r.counts).map(x=>x.join(" ")).join(", ")}`,`Merged: ${r.merged}, kept after reranking: ${hits.length}`,...r.coverage.map(c=>`Coverage ${Math.round(c.coverage*100)}%: ${c.question}`),...r.notes,`Duration: ${r.ms} ms`].join("\n"))}</pre>${hits.map((h,i)=>`<p><b>[S${i+1}] ${esc(h.doc)}, page ${h.page}</b></p><pre>${esc(h.text)}</pre>`).join("")}</details>`;load()}catch(e){$("#out").textContent=e.message}}
+function mark(t){const w=term.replace(/"/g,"").split(/\s+/).filter(x=>x.length>2).map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));return w.length?t.split(RegExp(`(${w.join("|")})`,"gi")).map((p,i)=>i%2?`<mark>${esc(p)}</mark>`:esc(p)).join(""):esc(t)}
+async function view(id,n){const d=D.find(x=>x.id==id),r=await api(`quest/page/${id}/${n}`);
+$("#side").innerHTML=`<div class="b"><h2>${esc(d.name)}</h2><div class="bar"><button ${n<2?"disabled":""} onclick="view('${id}',${n-1})">Previous</button>Page ${n} of ${d.pages}<button ${n>=d.pages?"disabled":""} onclick="view('${id}',${n+1})">Next</button></div><pre>${mark(r.text)}</pre></div>`;$("#side").scrollIntoView({block:"nearest"})}
+load().catch(e=>$("#st").textContent=e.message);
+</script>
+<h2 style="text-align:center">Knowledge map</h2>
+<div style="max-width:1100px;margin:auto;padding:0 16px 40px">
+<p>Blue blocks are documents. Yellow circles are frequent words. Choose one to see where it appears.</p>
+<button id="gb">Build map</button><div id="graph"></div><div id="found" aria-live="polite"></div></div>
+<script>
+(()=>{const skip=new Set("about above after again their there these those which would could should being other where while shall under between during before through using within".split(" "));
+$("#gb").onclick=async()=>{const docs=(await api("quest/docs")).filter(d=>!world||d.world==world).slice(0,10);
+if(!docs.length){$("#graph").textContent="Upload a document first.";return}
+const info=new Map();
+for(const [i,d] of docs.entries())for(let n=1;n<=Math.min(d.pages,30);n++){const{text}=await api(`quest/page/${d.id}/${n}`);
+for(const s of text.split(/(?<=[.!?])\s+|\n/))for(const w of new Set(s.toLowerCase().match(/\p{L}{5,}/gu)||[])){if(skip.has(w))continue;
+const c=info.get(w)||{w,docs:new Set(),at:[]};c.docs.add(i);c.at.push({d,n,s});info.set(w,c)}}
+const top=[...info.values()].sort((a,b)=>b.docs.size-a.docs.size||b.at.length-a.at.length).slice(0,14);
+const pos=(k,len,rx,ry,off=0)=>[450+rx*Math.cos(k/len*6.283+off),280+ry*Math.sin(k/len*6.283+off)];
+const D2=docs.map((d,i)=>pos(i,docs.length,370,225)),C=top.map((c,i)=>pos(i,top.length,200,130,.2));
+$("#graph").innerHTML=`<svg viewBox="0 0 900 560" style="width:100%;height:auto" role="group" aria-label="Knowledge map">`+
+top.map((c,i)=>[...c.docs].map(j=>`<line data-c="${i}" x1="${C[i][0]}" y1="${C[i][1]}" x2="${D2[j][0]}" y2="${D2[j][1]}" stroke="var(--edge)" stroke-width="2"/>`).join("")).join("")+
+docs.map((d,i)=>{const[x,y]=D2[i];return `<g><rect x="${x-70}" y="${y-18}" width="140" height="42" rx="10" fill="var(--edge)"/><rect x="${x-70}" y="${y-24}" width="140" height="42" rx="10" fill="var(--blue)"/><text x="${x}" y="${y+2}" text-anchor="middle" font-size="13" fill="var(--card)">${esc(d.name.slice(0,18))}</text></g>`}).join("")+
+top.map((c,i)=>{const[x,y]=C[i];return `<g data-i="${i}" tabindex="0" role="button" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${14+Math.min(16,c.at.length*2)}" fill="#ffd95e"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="13" font-weight="700" fill="#14284b">${esc(c.w)}</text></g>`}).join("")+"</svg>";
+$("#graph").querySelectorAll("[data-i]").forEach(g=>{const show=()=>{const i=g.dataset.i,c=top[i];
+$("#graph").querySelectorAll("line").forEach(l=>{const on=l.dataset.c==i;l.style.stroke=on?"var(--blue)":"";l.style.strokeWidth=on?5:""});
+$("#found").innerHTML=`<h2>${esc(c.w)}</h2>`+c.at.slice(0,8).map((a,k)=>`<div class="b"><button data-k="${k}">${esc(a.d.name)}, page ${a.n}</button><pre>${esc(a.s)}</pre></div>`).join("");
+$("#found").querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{const a=c.at[b.dataset.k];term=c.w;D=docs;view(a.d.id,a.n)})};
+g.onclick=show;g.onkeydown=e=>{if(e.key=="Enter")show()}})}})();
+</script>
+
+
+<script>
+(()=>{const out=$("#out"),bar=document.createElement("div");bar.className="bar";
+bar.innerHTML=`<button id="dr">Deep research</button><button id="sv">Saved answers</button><button id="se">Settings</button>`;
+$("#q").parentNode.after(bar);
+let prefs={mode:"smart",style:"answer"};try{Object.assign(prefs,JSON.parse(localStorage.getItem("quest")))}catch(e){}
+$("#mode").value=prefs.mode||"smart";$("#style").value=prefs.style||"answer";
+const addSave=(q,sources)=>{const card=out.querySelector(".b");if(!card||!sources.length)return;const b=document.createElement("button");b.textContent="Save answer";
+b.onclick=async()=>{await api("quest/saved",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q,a:card.querySelector("pre").textContent,sources})});b.textContent="Saved";b.disabled=true};card.append(b)};
+const base=ask;ask=async function(){await base();addSave(term,hits)};
+const evidence=list=>list.map((h,i)=>`<div class="b"><button data-n="${i}">[S${i+1}] ${esc(h.doc)}, page ${h.page||h.part}</button><pre>${esc(h.text)}</pre></div>`).join("");
+$("#dr").onclick=async()=>{term=$("#q").value.trim();if(!term){$("#q").focus();out.textContent="Type a research question in the search box, then click Deep research.";return}
+out.textContent="Researching...";try{const r=await api("quest/research?"+new URLSearchParams({query:term,world}));hits=r.hits;
+out.innerHTML=`<div class="b"><h2>Research report</h2><pre>${esc(r.report)}</pre></div><div class="b"><h2>Sub-questions</h2>${r.findings.map(f=>`<p>${esc(f.question)}<br><b>${f.status}</b> ${f.refs.map(n=>`[S${n}]`).join(" ")}</p>`).join("")}</div>`+evidence(hits);
+out.querySelectorAll("[data-n]").forEach(b=>b.onclick=()=>{const h=hits[b.dataset.n];view(h.id,h.page)});addSave(term,hits)}catch(e){out.textContent=e.message}};
+$("#sv").onclick=async function show(){const list=await api("quest/saved");
+out.innerHTML="<h2>Saved answers</h2>"+(list.map(x=>`<div class="b"><h2>${esc(x.q)}</h2><pre>${esc(x.a)}</pre><details><summary>${x.sources.length} sources</summary>${x.sources.map(h=>`<p><b>${esc(h.doc)}, page ${h.part}</b></p><pre>${esc(h.text)}</pre>`).join("")}</details><button data-x="${x.id}">Remove</button></div>`).join("")||"<p>Nothing saved yet.</p>");
+out.querySelectorAll("[data-x]").forEach(b=>b.onclick=async()=>{await api("items/"+b.dataset.x,{method:"DELETE"});show()})};
+$("#se").onclick=()=>{const opt=(id,label,src)=>`<p><label>${label} <select id="${id}">${$(src).innerHTML}</select></label></p>`;
+out.innerHTML=`<div class="b"><h2>Settings</h2>${opt("dm","Default search","#mode")}${opt("ds","Default answer type","#style")}<button id="ok">Save</button> <button id="ch">Clear search history</button><p id="msg" role="status"></p></div>`;
+$("#dm").value=prefs.mode;$("#ds").value=prefs.style;
+$("#ok").onclick=()=>{prefs={mode:$("#dm").value,style:$("#ds").value};$("#mode").value=prefs.mode;$("#style").value=prefs.style;try{localStorage.setItem("quest",JSON.stringify(prefs))}catch(e){}$("#msg").textContent="Saved in this browser."};
+$("#ch").onclick=async()=>{if(!confirm("Clear this space's search history?"))return;await fetch("/api/quest/history",{method:"DELETE"});$("#msg").textContent="History cleared.";load()}}})();
+</script>
+<style>
+:root{--h:147;--bg:oklch(19% .012 var(--h));--side:oklch(23% .016 var(--h));--fg:oklch(96% .008 var(--h));--mute:oklch(73% .02 var(--h));--line:oklch(33% .022 var(--h));--acc:oklch(82% .08 var(--h));--on:oklch(24% .03 var(--h));--sky:var(--bg);--card:var(--side);--ink:var(--fg);--blue:var(--acc);--edge:var(--line);color-scheme:dark}
+:root[data-dark]{--bg:oklch(98.5% .006 var(--h));--side:#fff;--fg:oklch(24% .02 var(--h));--mute:oklch(48% .02 var(--h));--line:oklch(90% .014 var(--h));--acc:oklch(45% .09 var(--h));--on:#fff;color-scheme:light}
+body{font:400 15px/1.7 Inter,system-ui,sans-serif;background:var(--bg);color:var(--fg)}h1,h2,nav b{font-family:Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em}h1{font-size:30px}
+nav{background:var(--side)}button,select,input,textarea{border:1px solid var(--line);border-radius:12px;background:var(--side);font-weight:500}button:hover{border-color:var(--acc)}
+nav button{border-color:transparent}nav .on{background:oklch(from var(--acc) l c h/.16);color:var(--acc)}.go,button.on{background:var(--acc)!important;color:var(--on)!important;border-color:var(--acc)}
+textarea{border-radius:20px}.row,.task,.b,.flow button,.world{border:1px solid var(--line)!important;border-radius:16px!important;background:var(--side);box-shadow:none!important}
+.world{height:auto;min-height:90px;color:var(--fg)}.world:before{display:none}
+.hero+textarea,#q:focus{box-shadow:0 0 0 1px var(--acc),0 0 32px oklch(from var(--acc) l c h/.18)}
+#accents{position:fixed;right:14px;bottom:14px;display:flex;gap:6px;padding:8px;border-radius:99px;background:var(--side);border:1px solid var(--line);z-index:9}
+#accents button{width:18px;height:18px;padding:0;border-radius:50%;border:2px solid var(--line)}main{padding-bottom:90px!important}
+</style>
+<div id="accents" role="group" aria-label="Accent colour"></div>
+<script>
+(()=>{const set=h=>{document.documentElement.style.setProperty("--h",h);try{localStorage.setItem("accent",h)}catch(e){}};
+for(const[n,h]of[["Sage",147],["Violet",305],["Blue",250],["Rose",15],["Amber",80]]){const b=document.createElement("button");b.title=b.ariaLabel=n;b.style.background=`oklch(75% .12 ${h})`;b.onclick=()=>set(h);document.getElementById("accents").append(b)}
+try{const h=localStorage.getItem("accent");if(h)set(h)}catch(e){}})();
+</script>
+<link rel="stylesheet" href="/static/vq.css">
+<script src="/static/vq.js"></script>
+<script src="/static/studio.js"></script>
