@@ -14,7 +14,7 @@ if os.path.exists(".env"):
             k, v = l.strip().split("=", 1); os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
 KEY = os.getenv("GEMINI_API_KEY", "")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
-DB = os.getenv("MUSEX_DB", "musex.db")
+DB = os.getenv("MUSEX_DB", "/tmp/musex.db" if os.getenv("VERCEL") else "musex.db")
 app = FastAPI(title="VeriQuesta")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("HOSTS", "localhost,127.0.0.1,testserver").split(","))
 
