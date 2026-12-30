@@ -12,11 +12,11 @@ if os.path.exists(".env"):
     for l in open(".env", encoding="utf-8-sig"):
         if "=" in l and not l.startswith("#"):
             k, v = l.strip().split("=", 1); os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
-KEY = os.getenv("GEMINI_API_KEY", "")
-MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
+KEY = os.getenv("GEMINI_API_KEY", "").strip().strip("\"'")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest").strip().strip("\"'")
 DB = os.getenv("MUSEX_DB", "/tmp/musex.db" if os.getenv("VERCEL") else "musex.db")
 app = FastAPI(title="VeriQuesta")
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("HOSTS", "localhost,127.0.0.1,testserver").split(","))
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=[h.strip() for h in os.getenv("HOSTS", "localhost,127.0.0.1,testserver").split(",")])
 
 AGENTS = {
  "Research": "Gather facts relevant to the task from the sources and earlier outputs. Separate evidence from assumption.",
@@ -239,6 +239,7 @@ def chat_stream(t: Text):
         except Exception as e:
             code = getattr(getattr(e, "response", None), "status_code", None)
             why = {400: "the request or API key was rejected", 403: "the API key has no access", 404: "the model name in .env was not found", 429: "the usage limit was reached, so wait a minute"}.get(code, "check your internet connection and key")
+            print("Chat error:", code, type(e).__name__, str(e)[:200])
             note = f"\n[No full reply: {why} ({code or type(e).__name__}).]"
             parts.append(note); finished = True; yield note
         finally:
